@@ -1754,6 +1754,24 @@ vncDesktop::CaptureScreen(const rfb::Rect &rect, BYTE *scrBuff, UINT scrBuffSize
 	//Beep(100, 100);
 	if (capture)
 	{
+		// VDI (Omnissa/Horizon Indirect Display Driver) : le DC ecran m_hrootdc_Desktop
+		// est acquis une seule fois a l'init (GetDC(NULL)). Sur un affichage indirect
+		// qui se recree/redimensionne au gre des connexions Blast, ce DC devient perime
+		// et BitBlt renvoie du NOIR alors que le bureau a bien du contenu (verifie :
+		// CopyFromScreen, qui prend un DC neuf a chaque appel, capture le contenu).
+		// En mode GDI pur (pas de mirror/DD engine actif), on rafraichit donc le DC
+		// ecran a chaque capture, comme le fait CopyFromScreen.
+		if (m_screenCapture == NULL)
+		{
+			HDC freshdc = GetDC(NULL);
+			if (freshdc != NULL)
+			{
+				if (m_hrootdc_Desktop != NULL)
+					ReleaseDC(NULL, m_hrootdc_Desktop);
+				m_hrootdc_Desktop = freshdc;
+			}
+		}
+
 		// Select the memory bitmap into the memory DC
 		HBITMAP oldbitmap;
 		if ((oldbitmap = (HBITMAP)SelectObject(m_hmemdc, m_membitmap)) == NULL)
