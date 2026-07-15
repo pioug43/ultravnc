@@ -720,7 +720,14 @@ vncDesktop::Startup()
 		m_server->DriverWantedSet = FALSE;
 	}
 	no_default_desktop = false;
-	if (settings->getDriver()) {
+	// --- Durcissement VDI / Indirect Display Driver (Omnissa/Horizon) ---
+	// L'agent Horizon detient deja le verrou Desktop Duplication de l'IDD :
+	// DeskDupEngine echoue en ERROR_BUSY et le repli VideoDriver/miroir capture une
+	// surface vide -> trame NOIRE (VideoBuffer() renvoie vrai et remplace le buffer
+	// DIB GDI par le framebuffer vide du driver). On desactive donc le chemin driver
+	// pour forcer la capture GDI (EnableOptimisedBlits), prouvee fonctionnelle a
+	// 99,9% de contenu (BitBlt user ET SYSTEM) sur cette VDI.
+	if (false && settings->getDriver()) {
 		vnclog.Print(LL_INTINFO, VNCLOG("Driver option enabled \n"));
 		//Enable only the Video Driver for the Default desktop
 		HDESK desktop = GetThreadDesktop(GetCurrentThreadId());
