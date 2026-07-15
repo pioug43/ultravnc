@@ -15,6 +15,7 @@ class vncEncodeUltra2;
 #define _WINVNC_EncodeULTRA2
 #pragma once
 #include "vncencoder.h"
+#include <csetjmp>
 #ifdef ULTRAVNC_VEYON_SUPPORT
 #include <lzo/lzo1x.h>
 #include <jpeglib.h>
@@ -29,6 +30,16 @@ class vncEncodeUltra2;
 
 
 // Class definition
+
+// Gestionnaire d'erreur libjpeg avec repli setjmp/longjmp : par défaut, libjpeg
+// appelle error_exit -> exit() sur toute erreur (colorspace non supporté, mismatch
+// version/ABI, etc.), ce qui TUE tout veyon-server. On longjmp à la place pour
+// abandonner seulement le rectangle en cours.
+struct UltraJpegErrorMgr
+{
+	struct jpeg_error_mgr pub;
+	jmp_buf setjmp_buffer;
+};
 
 class vncEncodeUltra2 : public vncEncoder
 {
@@ -62,7 +73,7 @@ private:
 	void checkRowPointer(int h);
 	int m_quality;
 	struct jpeg_compress_struct cinfo;
-	struct jpeg_error_mgr jerr;
+	UltraJpegErrorMgr jerr;
 };
 
 #endif // _WINVNC_EncodeUltra
