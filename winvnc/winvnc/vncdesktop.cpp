@@ -262,6 +262,24 @@ bool vncDesktop::FastDetectChanges(rfb::Region2D &rgn, rfb::Rect &rect, int nZon
 
 	}
 
+	// VDI (Omnissa/Horizon IDD) : la DÉTECTION de changement lit les pixels via
+	// m_hrootdc_Desktop, tout comme CaptureScreen. Ce DC (GetDC(NULL) acquis à
+	// l'init) devient périmé quand l'affichage indirect se recrée → PixelEngine
+	// compare des captures figées → AUCUN changement détecté entre deux full
+	// repaints → l'écran n'avance qu'au FramebufferUpdateTimeout (~2 s), jamais
+	// en temps réel. On rafraîchit donc le DC ici aussi (même garde GDI pur que
+	// CaptureScreen), pour que les incréments soient réellement détectés.
+	if (m_screenCapture == NULL)
+	{
+		HDC freshdc = GetDC(NULL);
+		if (freshdc != NULL)
+		{
+			if (m_hrootdc_Desktop != NULL)
+				ReleaseDC(NULL, m_hrootdc_Desktop);
+			m_hrootdc_Desktop = freshdc;
+		}
+	}
+
 	PixelEngine.PixelCaptureEngineInit(m_hrootdc_Desktop, m_hmemdc, m_membitmap, VNC_OSVersion::getInstance()->CaptureAlphaBlending() && !m_Black_window_active,
 		m_DIBbits, m_scrinfo.format.bitsPerPixel / 8, m_bytesPerRow, m_ScreenOffsetx, m_ScreenOffsety);
 	// We test one zone at a time 
