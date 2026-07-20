@@ -376,6 +376,8 @@ protected:
 	// Modif rdv@2002 - v1.1.x - VideoDriver	
 	BOOL InitVideoDriver();
  	void ShutdownVideoDriver();
+	// VDI : la 1re capture du driver reste-t-elle franchement noire (IDD busy) ?
+	bool DriverCaptureIsBlack();
 	omni_mutex		m_screenCapture_lock;
 
 	// Modif input dis/enabke

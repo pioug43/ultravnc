@@ -738,14 +738,18 @@ vncDesktop::Startup()
 		m_server->DriverWantedSet = FALSE;
 	}
 	no_default_desktop = false;
-	// --- Durcissement VDI / Indirect Display Driver (Omnissa/Horizon) ---
-	// L'agent Horizon detient deja le verrou Desktop Duplication de l'IDD :
-	// DeskDupEngine echoue en ERROR_BUSY et le repli VideoDriver/miroir capture une
-	// surface vide -> trame NOIRE (VideoBuffer() renvoie vrai et remplace le buffer
-	// DIB GDI par le framebuffer vide du driver). On desactive donc le chemin driver
-	// pour forcer la capture GDI (EnableOptimisedBlits), prouvee fonctionnelle a
-	// 99,9% de contenu (BitBlt user ET SYSTEM) sur cette VDI.
-	if (false && settings->getDriver()) {
+	// --- Capture VDI / Indirect Display Driver (Omnissa/Horizon) ---
+	// Le chemin DRIVER (DeskDupEngine/DXGI ou miroir) est ÉVÉNEMENTIEL : il pousse
+	// des rects sales fournis par le compositeur — bien plus fluide et moins gourmand
+	// que le polling GDI (comme le client Veyon original). On le réactive donc.
+	// Garde-fou historique (écran noir 2026-07) : sur certains postes VDI l'agent
+	// Horizon détenait le verrou Desktop Duplication → DeskDupEngine « démarrait »
+	// (getChangeBuffer non nul) mais capturait du NOIR (ERROR_BUSY). InitVideoDriver
+	// ne détecte que l'échec de démarrage, pas ce noir. On valide donc la 1re trame :
+	// si le framebuffer driver reste franchement noir sur une fenêtre courte, on
+	// retombe sur GDI (qui affiche TOUJOURS du contenu — le pire cas est « moins
+	// fluide », jamais « écran noir »).
+	if (settings->getDriver()) {
 		vnclog.Print(LL_INTINFO, VNCLOG("Driver option enabled \n"));
 		//Enable only the Video Driver for the Default desktop
 		HDESK desktop = GetThreadDesktop(GetCurrentThreadId());
@@ -753,7 +757,13 @@ vncDesktop::Startup()
 		char new_name[256];
 		if (GetUserObjectInformation(desktop, UOI_NAME, &new_name, 256, &dummy)) {
 			if (strcmp(new_name, "Default") == 0 && desktopSelector::InputDesktopSelected() != 2) {
-				InitVideoDriver();
+				if (InitVideoDriver() && m_screenCapture != NULL
+					&& DriverCaptureIsBlack()) {
+					vnclog.Print(LL_INTERR, VNCLOG("Driver capture is black (VDI IDD busy?) -> falling back to GDI\n"));
+					ShutdownVideoDriver();
+					m_hookdriver = false;
+					m_hookdll = false;
+				}
 				no_default_desktop = false;
 			}
 			else {
@@ -762,7 +772,7 @@ vncDesktop::Startup()
 			}
 		}
 	}
-	else 
+	else
 		vnclog.Print(LL_INTINFO, VNCLOG("Driver option disabled \n"));
 
 
@@ -2365,6 +2375,46 @@ DWORD WINAPI Warningbox_non_locked(LPVOID lpParam)
 }
 
 // Modif rdv@2002 - v1.1.x - VideoDriver
+// VDI (Omnissa/Horizon IDD) : le driver peut « démarrer » (change buffer mappé)
+// tout en ne capturant que du noir quand l'agent Horizon détient le verrou
+// Desktop Duplication (ERROR_BUSY). On échantillonne le framebuffer du driver sur
+// une courte fenêtre : Desktop Duplication renvoie la trame COMPLÈTE dès la 1re
+// acquisition (même écran statique), donc un bureau réel n'est jamais tout-noir.
+// Conservateur (biaisé « garder le driver ») : on ne conclut « noir » que si TOUS
+// les échantillons restent nuls sur toute la fenêtre. Repli = GDI (jamais noir).
+bool vncDesktop::DriverCaptureIsBlack()
+{
+	omni_mutex_lock l(m_screenCapture_lock, 80);
+	if (m_screenCapture == NULL)
+		return false;
+
+	Checkmonitors();
+	const int idx = (nr_monitors > 1) ? MULTI_MON_ALL : MULTI_MON_PRIMARY;
+	const long w = mymonitor[idx].Width;
+	const long h = mymonitor[idx].Height;
+	if (w <= 0 || h <= 0)
+		return false;	// dimensions inconnues : ne pas condamner le driver
+
+	// Framebuffer IDD = 32 bpp (BGRA). Échantillonnage épars (grille) pour rester
+	// négligeable même en 4K. On cherche UN pixel dont une composante couleur != 0.
+	const long stride = w * 4;
+	for (int attempt = 0; attempt < 12; ++attempt) {	// ~12 x 40 ms = ~0,5 s max
+		const PCHAR fb = m_screenCapture->getFramebuffer();
+		if (fb != NULL) {
+			for (long y = 0; y < h; y += 16) {
+				const PCHAR row = fb + (size_t)y * stride;
+				for (long x = 0; x < w; x += 16) {
+					const PCHAR px = row + (size_t)x * 4;
+					if (px[0] != 0 || px[1] != 0 || px[2] != 0)
+						return false;	// contenu non noir → driver OK
+				}
+			}
+		}
+		Sleep(40);	// laisser le moteur remplir la 1re trame
+	}
+	return true;	// tout noir sur toute la fenêtre → probable IDD busy
+}
+
 BOOL vncDesktop::InitVideoDriver()
 {
 	omni_mutex_lock l(m_screenCapture_lock, 79);
